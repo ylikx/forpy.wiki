@@ -1,0 +1,254 @@
+# Working with arrays
+
+## Creating a numpy wrapper for a Fortran array
+
+Forpy offers interoperability of Fortran arrays and numpy arrays through
+the type `ndarray`. In the
+following example, you will see how to create a numpy array from a Fortran array.
+
+No copy of the Fortran array is made and storage has to be managed by
+the Fortran programmer. Changes to the Fortran array affect the numpy array
+and vice versa.
+
+```Fortran
+program ndarray01
+  use forpy_mod
+  implicit none
+
+  integer, parameter :: NROWS = 2
+  integer, parameter :: NCOLS = 3
+  integer :: ierror, ii, jj
+  real :: matrix(NROWS, NCOLS)
+  type(ndarray) :: arr
+
+  ierror = forpy_initialize()
+
+  do jj = 1, NCOLS
+    do ii = 1, NROWS
+      matrix(ii, jj) = real(ii) * jj
+    enddo
+  enddo
+
+  ! creates a numpy array that refers to 'matrix'
+  ierror = ndarray_create(arr, matrix)
+  ierror = print_py(arr)
+
+  matrix(1,1) = 1234.0 ! Change also affects 'arr'
+
+  ierror = print_py(arr)
+
+  call arr%destroy
+  call forpy_finalize
+
+end program
+```
+
+Be aware that as long as references to the ndarray are in use, the Fortran data has to valid.
+(not deallocated or out of scope). Alternatively you can create `ndarray`s with storage managed by Python as
+explained in one of the following sections.
+
+The Fortran array has to be contiguous in memory (this is not checked). Contiguous in memory
+means that successive array elements are adjacent in memory.
+
+### Wrapping an assumed size array
+
+In Fortran it is possible to leave the size of the last dimension of an array unspecified.
+This often occurs in classic Fortran codes. Use Fortran array slice notation to give
+`ndarray_create` the necessary shape information:
+
+```Fortran
+subroutine sub(x, n)
+  integer n
+  real x(*)
+  
+  integer :: ierror
+  type(ndarray) :: arr
+  
+  ierror = ndarray_create(arr, x(1:n))
+  
+  ! more code ...
+  
+  call arr%destroy
+end subroutine
+```
+
+or (even better), change the subroutine arguments declaration into:
+
+```Fortran
+subroutine sub(x, n)
+  integer n
+  real x(n)
+  
+  integer :: ierror
+  type(ndarray) :: arr
+  
+  ierror = ndarray_create(arr, x)
+  
+  ! more code ...
+  
+  call arr%destroy
+end subroutine
+```
+
+## Creating a numpy array with forpy
+
+We can create a new `ndarray` with the function `ndarray_create_empty`, 
+specifying the shape of the array.
+In this case storage is allocated and managed by Python. Memory is freed, when
+there is no reference to the ndarray anymore (don't forget to call the `destroy` method).
+
+You can also create an array of zeros with `ndarray_create_zeros` and an array
+of ones with `ndarray_create_ones`. 
+
+The following example shows how to access the data of a ndarray with 
+the method `ndarray%get_data`. It also shows how to safely return a ndarray
+from a subroutine. 
+
+To edit the values of the array, use the Fortran
+pointer returned from `ndarray%get_data`.
+
+```
+! Example of how to return a ndarray from a subroutine
+program ndarray02
+  use forpy_mod
+  use iso_fortran_env, only: real64
+  implicit none
+
+  integer :: ierror
+  type(ndarray) :: arr
+
+  ierror = forpy_initialize()
+
+  call create_matrix(arr)
+  ierror = print_py(arr)
+
+  call arr%destroy
+  call forpy_finalize
+
+  CONTAINS
+
+  subroutine create_matrix(arr)
+    type(ndarray), intent(out) :: arr
+    integer :: ierror, ii, jj
+    integer, parameter :: NROWS = 2
+    integer, parameter :: NCOLS = 3
+    real(kind=real64), dimension(:,:), pointer :: matrix    
+
+    ierror = ndarray_create_empty(arr, [NROWS, NCOLS], dtype="float64")
+    
+    ! Use ndarray%getdata to access the content of a numpy array
+    ! from Fortran
+    
+    ! type of matrix must be compatible with dtype of ndarray 
+    ! (here: real(kind=real64) and dtype="float64") 
+    ierror = arr%get_data(matrix) 
+
+    do jj = 1, NCOLS
+      do ii = 1, NROWS
+        matrix(ii, jj) = real(ii, kind=real64) * jj
+      enddo
+    enddo
+
+  end subroutine
+
+end program
+```
+
+Note that if you create an array with `ndarray_create_empty`, its values
+are undefined. Consider using `ndarray_create_zeros` or `ndarray_create_ones` instead.
+These creation functions take an optional argument `dtype` (default "float") to
+specify the type of the array's value. You have to use one of numpy's `dtype`s,
+such as `float64`, `int32`, ...
+
+By default `ndarray`s are created with Fortran storage order. With the optional 4th
+argument to one of the creation functions, you can create an array with C storage order:
+
+```Fortran
+ierror = ndarray_create_zeros(arr, [NROWS, NCOLS], dtype="float64", order="C")
+```
+
+## Accessing array elements with `ndarray%get_data`
+
+`ndarray%get_data` fails in each of these cases:
+
+1. dtype of ndarray and Fortran type of pointer do not match (`TypeError` raised)
+2. dimension of ndarray and pointer do not match (`BufferError` raised)
+3. storage order of ndarray does not match the order expected by `get_data`
+   (by default Fortran order is expected) (`BufferError` raised)
+4. ndarray is not contiguous (`BufferError` raised)
+
+### Changing the expected storage order
+
+For multidimensional arrays one has to take into account 
+the [storage order](https://en.wikipedia.org/wiki/Row-_and_column-major_order).
+By default `ndarray%get_data` expects a Fortran ordered (column-major) array.
+Use the optional 2nd argument to change this behaviour:
+
+```Fortran
+ierror = arr%get_data(matrix, order='C')
+```
+
+is successful only if `arr` has C storage order. **Attention:** Since Fortran pointers
+always use Fortran storage order, the data it points to will be the transpose
+of the array.
+
+If you specify:
+
+```Fortran
+ierror = arr%get_data(matrix, order='A')
+```
+
+get_data will accept C or Fortran storage order. Again in case of C storage order, 
+the data pointed to will be the transpose. Most likely you will use `order='A'` only if
+you expect the array to be symmetric or if you are interested only in diagonal elements.
+With `ndarray%is_ordered` you can check if an array has a certain order (see below).
+
+Note that contiguous 1D arrays are both Fortran and C contiguous and therefore you do
+not need to provide the order argument in that case. 
+
+### Non-contiguous arrays
+
+`ndarray%get_data` does not support non-contiguous arrays (yet?). In that
+case, you can create a copy of the array (which will be contiguous) and use `get_data` on
+the copy:
+
+```Fortran
+ierror = arr%copy(copy_of_arr) ! copy_of_arr will have Fortran order by default
+ierror = copy_of_arr%get_data(matrix)
+```
+
+## Checking properties of a `ndarray`
+
+You can use `ndarray%is_ordered` to check if a ndarray is contiguous and in a certain
+storage order:
+
+```Fortran
+flag = nd_arr%is_ordered('F') ! .true. if nd_arr Fortran-contiguous
+flag = nd_arr%is_ordered('C') ! .true. if nd_arr C-contiguous
+flag = nd_arr%is_ordered('A') ! .true. if nd_arr Fortran- or C-contiguous
+```
+
+You can check the type of an array with `ndarray%get_dtype_name`. The
+resulting type string are numpy dtype names, not Fortran type names:
+
+```Fortran
+integer ierror
+type(ndarray) :: nd_arr
+real(kind=real64) :: testarr(1) = [42.0_real64]
+character(kind=C_CHAR, len=:), allocatable :: dname
+  
+ierror = ndarray_create(nd_arr, testarr)
+ierror = nd_arr%get_dtype_name(dname)
+write(*,*) dname
+    
+call nd_arr%destroy
+```
+
+You can get the dimensionality of a ndarray with `ndarray%ndim`:
+
+```Fortran
+integer :: num_dims
+ierror = nd_arr%ndim(num_ndims)
+```
+
+
