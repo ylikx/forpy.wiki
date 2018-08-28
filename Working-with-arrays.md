@@ -107,7 +107,7 @@ from a subroutine.
 To edit the values of the array, use the Fortran
 pointer returned from `ndarray%get_data`.
 
-```
+```Fortran
 ! Example of how to return a ndarray from a subroutine
 program ndarray02
   use forpy_mod
