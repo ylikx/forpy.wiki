@@ -17,6 +17,10 @@ Detailed info about selected topics will be posted here.
 
 - [[Working with arrays]]: How to create numpy arrays in Fortran
 
+## Examples
+
+- [[Using scipy in Fortran]]: Solving a simple linear optimization problem in Fortran using the scipy package and forpy.
+
 ## More info
 
 - [API reference](https://ylikx.github.io/forpy/index.html)
