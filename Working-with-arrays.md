@@ -43,8 +43,11 @@ program ndarray01
 end program
 ```
 
-Be aware that as long as references to the ndarray are in use, the Fortran data has to valid.
-(not deallocated or out of scope). Alternatively you can create `ndarray`s with storage managed by Python as
+Be aware that as long as references to the ndarray are in use, the Fortran data has to be valid.
+(not deallocated or out of scope,...). Also make sure that not a compiler-created
+temporary array is passed to `ndarray_create`.
+
+Alternatively you can create `ndarray`s with storage managed by Python as
 explained in one of the following sections.
 
 The Fortran array has to be contiguous in memory (this is not checked). Contiguous in memory
@@ -251,4 +254,116 @@ integer :: num_dims
 ierror = nd_arr%ndim(num_ndims)
 ```
 
+## Caveats
+
+`ndarray_create` does not make a copy of the Fortran array's data, but
+refers to the memory region that the Fortran array uses directly.
+While this is performance and memorywise ideal, there are some caveats:
+
+### Bad input to `ndarray_create`
+
+Make sure that the array argument to `ndarray_create` is not a
+compiler created temporary array, since the lifetime of the temporary is
+system dependent (it might get deallocated after the call to ndarray_create):
+
+```Fortran 
+! BAD: temporary array created by arithmetic expression
+ierror = ndarray_create(nd_arr, array*23 + 1)
+```
+
+do not do this either:
+
+```Fortran 
+! do not use array literal, since lifetime depends on implementation and
+! compiler options
+ierror = ndarray_create(nd_arr, [1, 2, 3, 4, 5])
+```
+
+Also make sure that the array input to `ndarray_create` is contiguous in
+memory. This is not checked by `ndarray_create`. (One could check this using
+the Fortran 2008 intrinsic `is_contiguous`, but not all compilers support it.)
+
+```
+program bad_dont_do_this
+use forpy_mod
+implicit none
+
+integer :: ierror
+integer, target :: array(10)
+integer, dimension(:), pointer :: ptr
+type(ndarray) :: nd_arr
+
+ierror = forpy_initialize()
+
+array = [1,2,3,4,5,6,7,8,9,10]
+ptr => array(1:10:2)
+
+! BAD: 'ptr' points to a non-contiguous slice of 'array'
+ierror = ndarray_create(nd_arr, ptr)
+
+write(*,*) "ptr = ", ptr
+write(*,*) "nd_arr = "
+ierror = print_py(nd_arr)
+
+call nd_arr%destroy
+call forpy_finalize
+
+end program
+```
+
+### Using a `ndarray` that refers to deallocated memory
+
+When using arrays created with `ndarray_create` keep in mind that 
+as long as references to the ndarray are in use, the Fortran data 
+has to be valid. (not deallocated or out of scope,...).
+Especially when returning an ndarray from a subroutine, this can lead
+to subtle errors. For example:
+
+```Fortran
+program bad_dont_do_this
+use forpy_mod
+implicit none
+
+integer :: ierror
+type(ndarray) :: nd_arr
+integer, allocatable, dimension(:) :: some_array
+
+ierror = forpy_initialize()
+
+call return_bad_array(nd_arr)
+
+allocate(some_array(4))
+some_array = 99
+
+! Depending on your system, this might even print [99, 99, 99, 99] !
+ierror = print_py(nd_arr)
+
+call nd_arr%destroy
+call forpy_finalize
+
+CONTAINS
+
+subroutine return_bad_array(nd_arr)
+  type(ndarray) :: nd_arr
+  integer, allocatable, dimension(:) :: array
+  integer :: ierror
+
+  allocate(array(4))
+  array = [1, 2, 3, 4]
+
+  ierror = ndarray_create(nd_arr, array)
+  ierror = print_py(nd_arr)
+
+  ! BAD: array goes out of scope and is deallocated...
+  !      nd_arr then refers to deallocated memory
+
+end subroutine
+
+end program
+```
+
+Solution: 1) As shown [above](Creating-a-numpy-array-with-forpy), use 
+`ndarray_create_empty`, `ndarray_create_ones`,... and get_data to fill the array. 
+
+2) OR: create a copy of the ndarray
 
