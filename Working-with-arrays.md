@@ -362,7 +362,7 @@ end subroutine
 end program
 ```
 
-Solution: 1) As shown [above](Creating-a-numpy-array-with-forpy), use 
+Solution: 1) As shown [above](#Creating-a-numpy-array-with-forpy), use 
 `ndarray_create_empty`, `ndarray_create_ones`,... and get_data to fill the array. 
 
 2) OR: create a copy of the ndarray
