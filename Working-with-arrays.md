@@ -1,25 +1,65 @@
 # Working with arrays
 
-## Creating a numpy wrapper for a Fortran array
-
 Forpy offers interoperability of Fortran arrays and numpy arrays through
 the type `ndarray`. In the
-following example, you will see how to create a numpy array from a Fortran array.
+following examples, you will see how to create a numpy array from a Fortran array.
 
-When creating a numpy array with `ndarray_create`, no copy of the Fortran array is made and storage has to be managed by the Fortran programmer. Changes to the Fortran array affect the numpy array
-and vice versa.
+## Creating a numpy array from a Fortran array
 
-**Note: This might change in the future: See [issue #4](https://github.com/ylikx/forpy/issues/4)**
+The simplest way to create a numpy array is with `ndarray_create`. This
+function creates a numpy array with the same content as the Fortran array that is
+passed to the function. For example: 
+
+```Fortran
+program ndarray01
+  use forpy_mod
+  implicit none
+
+  integer, parameter :: NROWS = 2
+  integer, parameter :: NCOLS = 3
+  integer :: ierror, ii, jj
+  
+  real :: matrix(NROWS, NCOLS)
+  
+  type(ndarray) :: arr
+
+  ierror = forpy_initialize()
+
+  do jj = 1, NCOLS
+    do ii = 1, NROWS
+      matrix(ii, jj) = real(ii) * jj
+    enddo
+  enddo
+
+  ! creates a numpy array with the same content as 'matrix'
+  ierror = ndarray_create(arr, matrix)
+  
+  ierror = print_py(arr)
+
+  call arr%destroy
+  call forpy_finalize
+
+end program
+```
+
+When arrays get very large, creating a copy might not be what you want. The next section
+describes how to wrap a Fortran array with forpy without making a copy.
+
+## Creating a numpy wrapper for a Fortran array
+
+When creating a numpy array with `ndarray_create_nocopy`, no copy of the Fortran array is made and storage has to be managed by the Fortran programmer. Changes to the Fortran array affect the numpy array
+and vice versa. This is more efficient than `ndarray_create`, however there are some things to
+consider:
 
 Since the Fortran array can now be modified not
 only directly but also indirectly by the `ndarray`, it is necessary to
 add the `asynchronous` attribute to the Fortran array declaration, since
-without it compiler optimization related bugs can occur (depending on code,
-compiler and compiler options).
+without it [compiler optimization related bugs](#Compiler-optimization-related-bugs)
+can occur (depending on code, compiler and compiler options).
 Alternatively you could also use the `volatile` attribute.
 
 ```Fortran
-program ndarray01
+program ndarray02
   use forpy_mod
   implicit none
 
@@ -42,10 +82,10 @@ program ndarray01
   enddo
 
   ! creates a numpy array that refers to 'matrix'
-  ierror = ndarray_create(arr, matrix)
+  ierror = ndarray_create_nocopy(arr, matrix)
   ierror = print_py(arr)
 
-  matrix(1,1) = 1234.0 ! Caution: Change also affects 'arr'
+  matrix(1,1) = 1234.0 ! Change also affects 'arr'
 
   ierror = print_py(arr)
 
@@ -57,57 +97,18 @@ end program
 
 Be aware that as long as references to the ndarray are in use, the Fortran data has to be valid.
 (not deallocated or out of scope,...). Also make sure that not a compiler-created
-temporary array is passed to `ndarray_create`.
+temporary array is passed to `ndarray_create_nocopy`.
 
 Alternatively you can create `ndarray`s with storage managed by Python as
 explained in one of the following sections.
 
 The Fortran array has to be contiguous in memory (this is not checked). Contiguous in memory
-means that successive array elements are adjacent in memory.
+means that successive array elements are adjacent in memory. 
+For more information, see also [Caveats](#Caveats).
 
-### Wrapping an assumed size array
+## Creating a numpy array in forpy
 
-In Fortran it is possible to leave the size of the last dimension of an array unspecified.
-This often occurs in classic Fortran codes. Use Fortran array slice notation to give
-`ndarray_create` the necessary shape information:
-
-```Fortran
-subroutine sub(x, n)
-  integer n
-  real x(*)
-  
-  integer :: ierror
-  type(ndarray) :: arr
-  
-  ierror = ndarray_create(arr, x(1:n))
-  
-  ! more code ...
-  
-  call arr%destroy
-end subroutine
-```
-
-or (even better), change the subroutine arguments declaration into:
-
-```Fortran
-subroutine sub(x, n)
-  integer n
-  real x(n)
-  
-  integer :: ierror
-  type(ndarray) :: arr
-  
-  ierror = ndarray_create(arr, x)
-  
-  ! more code ...
-  
-  call arr%destroy
-end subroutine
-```
-
-## Creating a numpy array with forpy
-
-We can create a new `ndarray` with the function `ndarray_create_empty`, 
+We can also create a new `ndarray` with the function `ndarray_create_empty`, 
 specifying the shape of the array.
 In this case storage is allocated and managed by Python. Memory is freed, when
 there is no reference to the ndarray anymore (don't forget to call the `destroy` method).
@@ -116,15 +117,15 @@ You can also create an array of zeros with `ndarray_create_zeros` and an array
 of ones with `ndarray_create_ones`. 
 
 The following example shows how to access the data of a ndarray with 
-the method `ndarray%get_data`. It also shows how to safely return a ndarray
-from a subroutine. 
+the method `ndarray%get_data`. It also shows how to efficiently return a ndarray
+from a subroutine - without making unnecessary copies. 
 
 To edit the values of the array, use the Fortran
 pointer returned from `ndarray%get_data`.
 
 ```Fortran
 ! Example of how to return a ndarray from a subroutine
-program ndarray02
+program ndarray03
   use forpy_mod
   use iso_fortran_env, only: real64
   implicit none
@@ -190,7 +191,7 @@ ierror = ndarray_create_zeros(arr, [NROWS, NCOLS], dtype="float64", order="C")
 2. dimension of ndarray and pointer do not match (`BufferError` raised)
 3. storage order of ndarray does not match the order expected by `get_data`
    (by default Fortran order is expected) (`BufferError` raised)
-4. ndarray is not contiguous (`BufferError` raised)
+4. ndarray is not contiguous in memory (`BufferError` raised)
 
 ### Changing the expected storage order
 
@@ -266,21 +267,64 @@ integer :: num_dims
 ierror = nd_arr%ndim(num_ndims)
 ```
 
+## Creating a numpy array from an assumed size array
+
+In Fortran it is possible to leave the size of the last dimension of an array unspecified.
+This often occurs in classic Fortran codes. Use Fortran array slice notation to give
+`ndarray_create`/`ndarray_create_nocopy` the necessary shape information:
+
+```Fortran
+subroutine sub(x, n)
+  integer n
+  real x(*)
+  
+  integer :: ierror
+  type(ndarray) :: arr
+  
+  ierror = ndarray_create(arr, x(1:n))
+  
+  ! more code ...
+  
+  call arr%destroy
+end subroutine
+```
+
+or (even better), change the subroutine arguments declaration into:
+
+```Fortran
+subroutine sub(x, n)
+  integer n
+  real x(n)
+  
+  integer :: ierror
+  type(ndarray) :: arr
+  
+  ierror = ndarray_create(arr, x)
+  
+  ! more code ...
+  
+  call arr%destroy
+end subroutine
+```
+
 ## Caveats
 
-`ndarray_create` does not make a copy of the Fortran array's data, but
+This section discusses some points that you should consider when using
+`ndarray_create_nocopy`.
+
+`ndarray_create_nocopy` does not make a copy of the Fortran array's data, but
 refers to the memory region that the Fortran array uses directly.
-While this is performance and memorywise ideal, there are some caveats:
+While this is performance- and memorywise ideal, there are some caveats:
 
-### Bad input to `ndarray_create`
+### Bad input to `ndarray_create_nocopy`
 
-Make sure that the array argument to `ndarray_create` is not a
+Make sure that the array argument to `ndarray_create_nocopy` is not a
 compiler created temporary array, since the lifetime of the temporary is
-system dependent (it might get deallocated after the call to ndarray_create):
+system dependent (it might get deallocated after the call to `ndarray_create_nocopy`):
 
 ```Fortran 
 ! BAD: temporary array created by arithmetic expression
-ierror = ndarray_create(nd_arr, array*23 + 1)
+ierror = ndarray_create_nocopy(nd_arr, array*23 + 1)
 ```
 
 do not do this either:
@@ -288,10 +332,10 @@ do not do this either:
 ```Fortran 
 ! do not use array literal, since lifetime depends on implementation and
 ! compiler options
-ierror = ndarray_create(nd_arr, [1, 2, 3, 4, 5])
+ierror = ndarray_create_nocopy(nd_arr, [1, 2, 3, 4, 5])
 ```
 
-Also make sure that the array input to `ndarray_create` is contiguous in
+Also make sure that the array input to `ndarray_create_nocopy` is **contiguous** in
 memory. This is not checked by `ndarray_create`. (One could check this using
 the Fortran 2008 intrinsic `is_contiguous`, but not all compilers support it.)
 
@@ -311,7 +355,7 @@ array = [1,2,3,4,5,6,7,8,9,10]
 ptr => array(1:10:2)
 
 ! BAD: 'ptr' points to a non-contiguous slice of 'array'
-ierror = ndarray_create(nd_arr, ptr)
+ierror = ndarray_create_nocopy(nd_arr, ptr)
 
 write(*,*) "ptr = ", ptr
 write(*,*) "nd_arr = "
@@ -325,7 +369,7 @@ end program
 
 ### Using a `ndarray` that refers to deallocated memory
 
-When using arrays created with `ndarray_create` keep in mind that 
+When using arrays created with `ndarray_create_nocopy` keep in mind that 
 as long as references to the ndarray are in use, the Fortran data 
 has to be valid. (not deallocated or out of scope,...).
 Especially when returning an ndarray from a subroutine, this can lead
@@ -363,7 +407,7 @@ subroutine return_bad_array(nd_arr)
   allocate(array(4))
   array = [1, 2, 3, 4]
 
-  ierror = ndarray_create(nd_arr, array)
+  ierror = ndarray_create_nocopy(nd_arr, array)
   ierror = print_py(nd_arr)
 
   ! BAD: array goes out of scope and is deallocated...
@@ -374,8 +418,41 @@ end subroutine
 end program
 ```
 
-Solution: 1) As shown [above](#Creating-a-numpy-array-with-forpy), use 
+Solutions: 1) As shown [above](#Creating-a-numpy-array-with-forpy), use 
 `ndarray_create_empty`, `ndarray_create_ones`,... and get_data to fill the array. 
 
-2) OR: create a copy of the ndarray
+2) OR: create a copy of the ndarray or use `ndarray_create`
+
+### Compiler optimization related bugs
+
+Since the Fortran array that has been wrapped by `ndarray_create_nocopy`
+can now be modified not only directly but also indirectly by the `ndarray`, 
+you should add the `asynchronous` attribute to the Fortran array declaration, since
+without it compiler optimization related bugs can occur (depending on code,
+compiler and compiler options). 
+
+Alternatively you could also use the `volatile` attribute.
+For an example that demonstrates the issue
+see [issue #3](https://github.com/ylikx/forpy/issues/3).
+
+If you do not want to add the `asynchronous` attribute to the array declaration,
+you can pass the array to a subroutine with an `asynchronous` dummy argument:
+
+```Fortran
+real, dimension(n) :: array ! declared without asynchronous
+ 
+! ... some code
+
+call sub(array)
+
+subroutine sub(array)
+  real, dimension(:), asynchronous, intent(inout) :: array
+  ! ...
+  ierror = ndarray_create_nocopy(nd_arr, array)
+  ! ...
+end subroutine
+```
+
+Note that the `asynchronous` attribute should only be necessary when the
+array could be modified.
 
