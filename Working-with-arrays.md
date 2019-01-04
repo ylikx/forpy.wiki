@@ -2,7 +2,7 @@
 
 Forpy offers interoperability of Fortran arrays and numpy arrays through
 the type `ndarray`. In the
-following examples, you will see how to create a numpy array from a Fortran array.
+following examples, you will see various ways to create a numpy array.
 
 ## Creating a numpy array from a Fortran array
 
@@ -336,8 +336,9 @@ ierror = ndarray_create_nocopy(nd_arr, [1, 2, 3, 4, 5])
 ```
 
 Also make sure that the array input to `ndarray_create_nocopy` is **contiguous** in
-memory. This is not checked by `ndarray_create`. (One could check this using
+memory. This is not checked by `ndarray_create_nocopy`. (One could check this using
 the Fortran 2008 intrinsic `is_contiguous`, but not all compilers support it.)
+Note: `ndarray_create` supports non-contiguous input.
 
 ```
 program bad_dont_do_this
@@ -356,6 +357,8 @@ ptr => array(1:10:2)
 
 ! BAD: 'ptr' points to a non-contiguous slice of 'array'
 ierror = ndarray_create_nocopy(nd_arr, ptr)
+
+! Solution: use ndarray_create instead
 
 write(*,*) "ptr = ", ptr
 write(*,*) "nd_arr = "
