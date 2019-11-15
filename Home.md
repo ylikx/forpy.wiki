@@ -16,6 +16,7 @@ Furthermore you can write Python (extension) modules in Fortran ("Fortran in Pyt
 Detailed info about selected topics will be posted here.
 
 - [[Working with arrays]]: How to create numpy arrays in Fortran
+- [[Forpy on Windows]]: How to use forpy with Visual Studio or Codeblocks on Windows
 
 ## Examples
 
