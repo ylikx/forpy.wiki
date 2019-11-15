@@ -1,5 +1,9 @@
 # Forpy on Windows
 
+## Using Visual Studio
+
+To link your project with the Python library follow the instructions in [issue #7](https://github.com/ylikx/forpy/issues/7).
+
 ## Using Codeblocks + MinGW
 
 Steps for using forpy with the gfortran distribution bundled with Codeblocks
